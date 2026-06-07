@@ -1,0 +1,6 @@
+{
+  "name": "Nexora VPN",
+  "description": "Premium, hyper-secure VPN application powered by high-speed server infrastructure with WireGuard and OpenVPN.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,15 @@
+global:
+  scrape_interval: 15s # Scraping cycle window
+  evaluation_interval: 15s
+
+# Prometheus Scraper targets
+scrape_configs:
+  - job_name: 'nexora_control_plane'
+    static_configs:
+      - targets: ['localhost:4000'] # Real API Gateway location scraper index
+    metrics_path: '/metrics'
+    scheme: 'http'
+
+  - job_name: 'nexora_distributed_gateways'
+    static_configs:
+      - targets: ['127.0.0.1:9100'] # Scraping node-exporters if present on VPS nodes
