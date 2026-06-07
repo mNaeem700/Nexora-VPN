@@ -45,7 +45,6 @@ import java.net.InetAddress
 class NexoraVpnService : VpnService(), Tunnel {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var vpnInterface: ParcelFileDescriptor? = null
     
     // WireGuard Backend and State Orchestrators
     private var goBackend: GoBackend? = null
@@ -76,7 +75,7 @@ class NexoraVpnService : VpnService(), Tunnel {
     }
 
     override fun getName(): String {
-        return "NexoraSecureTunnel"
+        return "nexora"
     }
 
     override fun onStateChange(newState: Tunnel.State) {
@@ -145,20 +144,19 @@ class NexoraVpnService : VpnService(), Tunnel {
 
     /**
      * Recreates a fully compliant WireGuard configuration and boots the GoBackend secure engine.
-     * Establishes real operating-system level virtual TUN network interface.
      */
     private fun connectWireguardTunnel(serverIp: String, serverPort: Int, allocatedIp: String, dns: String) {
         disconnectWireguardTunnel() // Ensure clean initialization
         
         try {
-            Log.i(TAG, "[Crypto Engine] Generating dual curve key pairs for tunnel...")
+            Log.i(TAG, "[Crypto Engine] Generating curve key pairs for tunnel...")
             val clientPrivateKey = Key.generatePrivateKey()
             val clientKeyPair = KeyPair(clientPrivateKey)
 
             // Configure [Interface] sections: IP Assignments, DNS details, MTU payload
             val interfaceBuilder = Interface.Builder()
                 .setKeyPair(clientKeyPair)
-                .addAddress(InetNetwork.parse("$allocatedIp/32"))
+                .addAddress(InetNetwork.parse("$allocatedIp/24"))
                 .addDnsServer(InetAddress.getByName(dns))
                 .setMtu(1420)
             val interfaze = interfaceBuilder.build()
@@ -178,97 +176,18 @@ class NexoraVpnService : VpnService(), Tunnel {
                 .addPeer(peer)
                 .build()
 
-            // 3. ESTABLISH THE REAL OS-LEVEL TUN INTERFACE via Android VpnService.Builder
-            val builder = Builder()
-                .setSession("NexoraSecureTunnel")
-                .setMtu(1420)
-                .addAddress(allocatedIp, 32)
-                .addDnsServer(dns)
-                // Force absolute global routing capturing 100% of standard protocol headers
-                .addRoute("0.0.0.0", 0)
-
-            // Dynamic DNS & Private DNS Loophole Protection blocks
-            try {
-                // Routinely bind standard DNS IPs through TUN interface directly. 
-                // This blocks private DNS / DoT from slipping outside the configured VPN routing tables.
-                builder.addRoute("8.8.8.8", 32)
-                builder.addRoute("1.1.1.1", 32)
-                builder.addRoute("8.8.4.4", 32)
-                builder.addRoute("1.0.0.1", 32)
-            } catch (e: Exception) {
-                Log.w(TAG, "DNS system layout routing skip on configuration profile", e)
-            }
-
-            // Dynamic DNS & IPv6 Leak Protection routing blocks
-            try {
-                // Route standard IPv6 blocks directly to blackhole to completely lock leaks over high-end cell plans
-                builder.addRoute("::", 0)
-            } catch (e: Exception) {
-                Log.w(TAG, "IPv6 global route redirection block skipped on local device ROM settings", e)
-            }
-
-            // Exclude our main application from the VPN routing tables.
-            // This prevents the application interface, profile logins, database lookups,
-            // and local sandbox metrics from getting blackholed, maintaining reliable communications.
-            try {
-                builder.addDisallowedApplication(this.packageName)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to exclude local package from TUN capture", e)
-            }
-
-            // Bind constraints for Android 10+ preventing fallback servers from bypassing DNS rules
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setMetered(false)
-            }
-
-            // Build the interface and obtain file descriptor
-            vpnInterface = builder.establish()
-            if (vpnInterface != null) {
-                Log.i(TAG, "[Data Plane] Virtual TUN Adapter created successfully. FD = ${vpnInterface?.fd}")
-                
-                // Boot active background packet processing loops
-                isTunnelActive = true
-                startTunPacketReader(vpnInterface!!)
-            } else {
-                throw IllegalStateException("VpnService.Builder returned null face descriptor (permissions missing/declined)")
-            }
-
-            // 4. Track dynamic WAN changes to smoothly re-handshake and maintain connection quality
+            // Track dynamic WAN changes to smoothly update endpoints with UDP mobility
             registerNetworkTracker()
 
-            // 5. Inform the Userspace WireGuard Engine of State UP
+            // Direct GoBackend binding and state activation (GoBackend establishes the TUN interface internally)
             goBackend?.setState(this, Tunnel.State.UP, wgConfig)
+            isTunnelActive = true
             Log.i(TAG, "[SUCCESS] GoBackend active. True end-to-end encrypted packet exchange is established with exit nodes.")
 
         } catch (e: Exception) {
             Log.e(TAG, "Critical failure bootloading WireGuard GoBackend security modules", e)
             disconnectWireguardTunnel()
             stopSelf()
-        }
-    }
-
-    /**
-     * Active background reader that drains the TCP/UDP data stack from the TUN adapter to prevent congestion.
-     */
-    private fun startTunPacketReader(pfd: ParcelFileDescriptor) {
-        serviceScope.launch(Dispatchers.IO) {
-            val fis = FileInputStream(pfd.fileDescriptor)
-            val buffer = ByteArray(32767)
-            try {
-                Log.i(TAG, "[Data Plane] Active packet interceptor loop booted on TUN interface.")
-                while (isTunnelActive) {
-                    val length = fis.read(buffer)
-                    if (length <= 0) {
-                        break // EOF or closed descriptor
-                    }
-                    // Raw IP packets received here can be forwarded to userspace backend routing sockets
-                    // as standard Wireguard UDP payloads inside GoBackend native loops.
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "TUN packet reader loop completed or interrupted: ${e.message}")
-            } finally {
-                try { fis.close() } catch (ignored: Exception) {}
-            }
         }
     }
 
@@ -372,13 +291,6 @@ class NexoraVpnService : VpnService(), Tunnel {
         } catch (e: Exception) {
             Log.e(TAG, "Exception during GoBackend teardown loop", e)
         }
-        
-        try {
-            vpnInterface?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error closing virtual TUN adapter", e)
-        }
-        vpnInterface = null
         
         stopForeground(true)
     }
