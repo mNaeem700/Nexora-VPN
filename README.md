@@ -214,3 +214,5 @@ Right now this system is best described as:
 A complete VPN control platform with backend + UI + infrastructure automation, but not yet a fully verified cryptographic tunnel implementation unless WireGuard engine is properly integrated and tested end-to-end.
 
 If you want this to be real, there is no architecture work left — only strict protocol correctness + real-world testing discipline.
+Read more about my projects on https://neemii.dev/projects/
+
